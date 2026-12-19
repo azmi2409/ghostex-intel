@@ -1,0 +1,74 @@
+name: Ghostex 13.8.0 Intel
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    env:
+      GHOSTEX_MACOS_ARCH: x86_64
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: maddada/Ghostex
+          ref: 6eba489d27753d0e7961a3fbdba9a4f8fa2178d1
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.22.3
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
+        with:
+          version: v2.0.0
+          github-cache: 'false'
+          max-size: 1536MiB
+          pr-comment: 'false'
+      - name: Install native toolchain
+        run: |
+          test "$(uname -m)" = x86_64
+          df -h .
+          xcrun --sdk macosx --find metal || xcodebuild -downloadComponent MetalToolchain
+          brew install cmake ninja rsync xcodegen x264 opus pkg-config mise
+          mise install zig@0.17.1
+          zig_dir="$(mise where zig@0.17.1)"
+          echo "$zig_dir" >> "$GITHUB_PATH"
+          echo "GHOSTEX_ZIG=$zig_dir/zig" >> "$GITHUB_ENV"
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: Fetch pinned desktop dependencies
+        run: |
+          git submodule update --init --depth=1 --jobs=4 -- .dependencies/{zed,gpui-component,cef-rs,zmx,agentation,codex-swap,claude-swap,disktree}
+          bun install --frozen-lockfile
+          tooling/release-gpui/fetch-zig-deps.sh ghostty
+      - name: Build GhosttyKit
+        working-directory: .dependencies/ghostty
+        run: |
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export GHOSTTY_METAL_DEVELOPER_DIR="$DEVELOPER_DIR"
+          zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe
+      - name: Package desktop
+        run: cargo xtask start --build-only --optimized --verbose
+      - name: Verify architecture and signature
+        run: |
+          app=apps/desktop/build/macos.noindex/Ghostex.app
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          for binary in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/Web/gxserver/bin/gxserver" "$app/Contents/Resources/Web/bin/zmx"; do
+            file "$binary"
+            lipo -verify_arch x86_64 "$binary"
+          done
+          codesign --verify --deep --strict --verbose=2 "$app"
+          ditto -c -k --keepParent "$app" Ghostex-13.8.0-intel.zip
+          shasum -a 256 Ghostex-13.8.0-intel.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Ghostex-13.8.0-intel
+          path: Ghostex-13.8.0-intel.zip
+          compression-level: 0
+          retention-days: 7
