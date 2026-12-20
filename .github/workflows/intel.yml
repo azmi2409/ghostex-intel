@@ -48,20 +48,32 @@ jobs:
           echo "GHOSTEX_ZIG=$zig_dir/zig" >> "$GITHUB_ENV"
           rustup toolchain install 1.100.0 --profile minimal
           rustup default 1.100.0
-          brew install --skip-post-install x264 opus
+          brew install --skip-post-install x264 opus nasm
+          nasm -v
           pkg-config --modversion x264 opus
       - name: Fetch pinned desktop dependencies
         run: |
           git submodule update --init --depth=1 --jobs=4 -- .dependencies/{zed,gpui-component,cef-rs,zmx,agentation,codex-swap,claude-swap,disktree}
           bun install --frozen-lockfile
           tooling/release-gpui/fetch-zig-deps.sh ghostty
+      - uses: actions/cache/restore@v5
+        id: kit
+        with:
+          path: .dependencies/ghostty/macos/GhosttyKit.xcframework
+          key: ghosttykit-6eba489d-zig-0.17.1-macos26-intel
       - name: Build GhosttyKit
+        if: steps.kit.outputs.cache-hit != 'true'
         working-directory: .dependencies/ghostty
         run: |
           export DEVELOPER_DIR="$(xcode-select -p)"
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           export GHOSTTY_METAL_DEVELOPER_DIR="$DEVELOPER_DIR"
           zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe
+      - uses: actions/cache/save@v5
+        if: steps.kit.outputs.cache-hit != 'true'
+        with:
+          path: .dependencies/ghostty/macos/GhosttyKit.xcframework
+          key: ${{ steps.kit.outputs.cache-primary-key }}
       - name: Package desktop
         run: cargo xtask start --build-only --optimized --verbose
       - name: Verify architecture and signature
