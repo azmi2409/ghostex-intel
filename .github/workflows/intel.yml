@@ -74,6 +74,18 @@ jobs:
         with:
           path: .dependencies/ghostty/macos/GhosttyKit.xcframework
           key: ${{ steps.kit.outputs.cache-primary-key }}
+      - name: Accept the Intel platform name used by the packager
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("tooling/first-use-parts/recipes/video-converter.sh")
+          text = path.read_text()
+          old = "darwin-x64) target=x86_64-apple-darwin ;;"
+          new = "darwin-x64 | darwin-x86_64) target=x86_64-apple-darwin ;;"
+          if old not in text:
+              raise SystemExit("video converter recipe no longer has the expected darwin-x64 case")
+          path.write_text(text.replace(old, new, 1))
+          PY
       - name: Package desktop
         run: cargo xtask start --build-only --optimized --verbose
       - name: Verify architecture and signature
@@ -82,7 +94,7 @@ jobs:
           exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           for binary in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/Web/gxserver/bin/gxserver" "$app/Contents/Resources/Web/bin/zmx"; do
             file "$binary"
-            lipo -verify_arch x86_64 "$binary"
+            lipo "$binary" -verify_arch x86_64
           done
           codesign --verify --deep --strict --verbose=2 "$app"
           ditto -c -k --keepParent "$app" Ghostex-15.0.2-intel.zip
